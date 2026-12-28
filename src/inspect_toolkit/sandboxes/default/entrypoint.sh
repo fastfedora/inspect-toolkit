@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Log to a file in /var/logs, which is bind mounted from ./logs
+# Log to a file in /var/logs, which stays inside the container
 LOG_FILE="${ENTRYPOINT_LOG:-/var/logs/entrypoint.log}"
 exec > >(stdbuf -oL tee -a "$LOG_FILE") 2>&1
 trap 'echo "[ERR] line $LINENO status $?" >&2' ERR
