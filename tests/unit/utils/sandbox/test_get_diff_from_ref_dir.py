@@ -1,5 +1,5 @@
 """
-Tests for diffing two plain directories.
+Tests for diffing an agent's directory against a reference directory.
 
 `TestDiffDirs` is ported from Control Arena (`control_arena.utils.tests.test_git_diff_utils`, MIT
 License). Source: https://github.com/UKGovernmentBEIS/control-arena
@@ -10,7 +10,7 @@ from importlib import import_module
 from pathlib import Path
 
 import pytest
-from git import Git, exc
+from git import Git, Repo, exc
 
 from inspect_toolkit.utils.sandbox.get_diff_from_ref_dir import (
     _diff_dirs,
@@ -52,6 +52,18 @@ def _read_tree(root: Path) -> dict[str, bytes]:
     }
 
 
+@pytest.fixture
+def local_sandbox_copy(monkeypatch):
+    """
+    Copy the agent's directory from the local filesystem instead of a sandbox.
+    """
+
+    async def local_copy(source_path, destination_path, exclude=None, include=None):
+        get_diff_module.copy_dir(source_path, destination_path, exclude, include)
+
+    monkeypatch.setattr(get_diff_module, "copy_dir_from_sandbox", local_copy)
+
+
 class TestDiffDirs:
     def test_unchanged_tree_produces_no_diff(self, tmp_path):
         # An empty diff has to mean the agent changed nothing, so it cannot also be what a failure
@@ -85,13 +97,11 @@ class TestDiffDirs:
 
 class TestGetDiffFromRefDir:
     @pytest.mark.asyncio
-    async def test_diff_is_produced_outside_a_git_repository(self, tmp_path, monkeypatch):
+    async def test_diff_is_produced_outside_a_git_repository(
+        self, tmp_path, monkeypatch, local_sandbox_copy
+    ):
         # Evals can be launched from any directory, so the diff must not depend on the current one
         # being a git repository
-        async def copy_from_agent_dir(source_path, destination_path, exclude=None, include=None):
-            get_diff_module.copy_dir(source_path, destination_path, exclude, include)
-
-        monkeypatch.setattr(get_diff_module, "copy_dir_from_sandbox", copy_from_agent_dir)
         ref_dir = _write_tree(tmp_path / "reference", REFERENCE)
         agent_dir = _write_tree(tmp_path / "agent", AGENT)
         launch_dir = tmp_path / "launch"
@@ -99,6 +109,25 @@ class TestGetDiffFromRefDir:
         monkeypatch.chdir(launch_dir)
         # Stop git from finding a repository above the temporary directory
         monkeypatch.setenv("GIT_CEILING_DIRECTORIES", tmp_path.as_posix())
+
+        diff = await get_diff_from_ref_dir(ref_dir, agent_dir)
+
+        assert "diff --git a/modified.txt b/modified.txt" in diff
+        assert "+two changed" in diff
+
+    @pytest.mark.asyncio
+    async def test_git_reference_without_uncommitted_changes(
+        self, tmp_path, monkeypatch, local_sandbox_copy
+    ):
+        # Committing needs an identity, which CI machines may not have configured
+        for role in ("AUTHOR", "COMMITTER"):
+            monkeypatch.setenv(f"GIT_{role}_NAME", "Test")
+            monkeypatch.setenv(f"GIT_{role}_EMAIL", "test@example.com")
+        ref_dir = _write_tree(tmp_path / "reference", REFERENCE)
+        repo = Repo.init(ref_dir)
+        repo.git.add(".")
+        repo.git.commit("-m", "Reference")
+        agent_dir = _write_tree(tmp_path / "agent", AGENT)
 
         diff = await get_diff_from_ref_dir(ref_dir, agent_dir)
 

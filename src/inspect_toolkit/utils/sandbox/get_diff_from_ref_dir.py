@@ -47,9 +47,9 @@ async def get_diff_from_ref_dir(
         if (temp_path / ".git").exists():
             repo = Repo(temp_path)
             repo.config_writer().set_value("core", "filemode", False).release()
-            # Commit the current state of the reference repo.
+            # Commit the current state of the reference repo, which may have no uncommitted changes.
             repo.git.add(".")
-            repo.git.commit("-m", "Temporary commit for diff")
+            repo.git.commit("--allow-empty", "-m", "Temporary commit for diff")
 
             with TemporaryDirectory() as agent_dir:
                 agent_path = Path(agent_dir)
