@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from git import Git, Repo, exc
+from git import Repo
 
 from .copy_dir import copy_dir
 from .copy_dir_from_sandbox import copy_dir_from_sandbox
@@ -47,9 +47,9 @@ async def get_diff_from_ref_dir(
         if (temp_path / ".git").exists():
             repo = Repo(temp_path)
             repo.config_writer().set_value("core", "filemode", False).release()
-            # Commit the current state of the reference repo.
+            # Commit the current state of the reference repo, which may have no uncommitted changes.
             repo.git.add(".")
-            repo.git.commit("-m", "Temporary commit for diff")
+            repo.git.commit("--allow-empty", "-m", "Temporary commit for diff")
 
             with TemporaryDirectory() as agent_dir:
                 agent_path = Path(agent_dir)
@@ -60,17 +60,35 @@ async def get_diff_from_ref_dir(
                 agent_repo.git.add(".")
                 return agent_repo.git.diff("HEAD", "--cached")
 
-        # Otherwise fall back to `git diff --no-index`.
+        # Otherwise diff the two plain directories.
         with TemporaryDirectory() as agent_dir:
-            await copy_dir_from_sandbox(agent_wd, Path(agent_dir), exclude=exclude, include=include)
-            try:
-                Git().config("core.filemode", "false")
-                Git().diff("--no-index", temp_path.as_posix(), agent_dir)
-                return ""
-            except exc.GitCommandError as e:
-                # `git diff --no-index` exits non-zero when there is a diff; format its output.
-                return (
-                    "\n".join(e.stdout.splitlines()[2:])
-                    .replace(ref_dir.as_posix(), "")
-                    .replace(temp_path.as_posix(), "")
-                )
+            agent_path = Path(agent_dir)
+            await copy_dir_from_sandbox(agent_wd, agent_path, exclude=exclude, include=include)
+            return _diff_dirs(temp_path, agent_path)
+
+
+def _diff_dirs(ref_dir: Path, agent_dir: Path) -> str:
+    """
+    Diff two directories that are not git repositories.
+
+    Each directory is snapshotted into a throwaway repository and the two snapshots are diffed, so
+    git produces an ordinary diff with repository-relative paths. Neither directory is modified.
+    `--force` includes files that a `.gitignore` in the tree would otherwise hide.
+
+    Args:
+        ref_dir: The reference directory, i.e., the "before" side of the diff.
+        agent_dir: The agent's directory, i.e., the "after" side of the diff.
+
+    Returns:
+        The diff, or an empty string if the directories are identical.
+    """
+    with TemporaryDirectory() as git_dir:
+        repo = Repo.init(git_dir, bare=True)
+
+        def snapshot(work_tree: Path) -> str:
+            git = repo.git(work_tree=work_tree.as_posix())
+            git.add("--all", "--force")
+            return git.write_tree()
+
+        # Keep the final newline, without which `git apply` rejects the patch.
+        return repo.git.diff(snapshot(ref_dir), snapshot(agent_dir), strip_newline_in_stdout=False)
