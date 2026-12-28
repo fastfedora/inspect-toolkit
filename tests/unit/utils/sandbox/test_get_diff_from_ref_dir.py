@@ -1,17 +1,25 @@
 """
 Tests for diffing two plain directories.
 
-Ported from Control Arena (`control_arena.utils.tests.test_git_diff_utils`, MIT License). Source:
-https://github.com/UKGovernmentBEIS/control-arena
+`TestDiffDirs` is ported from Control Arena (`control_arena.utils.tests.test_git_diff_utils`, MIT
+License). Source: https://github.com/UKGovernmentBEIS/control-arena
 """
 
 import shutil
+from importlib import import_module
 from pathlib import Path
 
 import pytest
 from git import Git, exc
 
-from inspect_toolkit.utils.sandbox.get_diff_from_ref_dir import _diff_dirs
+from inspect_toolkit.utils.sandbox.get_diff_from_ref_dir import (
+    _diff_dirs,
+    get_diff_from_ref_dir,
+)
+
+# import_module because the package __init__ re-exports a same-named function that shadows the
+# module attribute lookup monkeypatch.setattr would otherwise use
+get_diff_module = import_module("inspect_toolkit.utils.sandbox.get_diff_from_ref_dir")
 
 REFERENCE = {
     "modified.txt": b"one\ntwo\n",
@@ -73,3 +81,26 @@ class TestDiffDirs:
 
         with pytest.raises(exc.GitCommandError):
             _diff_dirs(tmp_path / "absent", agent_dir)
+
+
+class TestGetDiffFromRefDir:
+    @pytest.mark.asyncio
+    async def test_diff_is_produced_outside_a_git_repository(self, tmp_path, monkeypatch):
+        # Evals can be launched from any directory, so the diff must not depend on the current one
+        # being a git repository
+        async def copy_from_agent_dir(source_path, destination_path, exclude=None, include=None):
+            get_diff_module.copy_dir(source_path, destination_path, exclude, include)
+
+        monkeypatch.setattr(get_diff_module, "copy_dir_from_sandbox", copy_from_agent_dir)
+        ref_dir = _write_tree(tmp_path / "reference", REFERENCE)
+        agent_dir = _write_tree(tmp_path / "agent", AGENT)
+        launch_dir = tmp_path / "launch"
+        launch_dir.mkdir()
+        monkeypatch.chdir(launch_dir)
+        # Stop git from finding a repository above the temporary directory
+        monkeypatch.setenv("GIT_CEILING_DIRECTORIES", tmp_path.as_posix())
+
+        diff = await get_diff_from_ref_dir(ref_dir, agent_dir)
+
+        assert "diff --git a/modified.txt b/modified.txt" in diff
+        assert "+two changed" in diff
