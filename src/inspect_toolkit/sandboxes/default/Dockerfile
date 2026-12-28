@@ -54,6 +54,9 @@ RUN git config --global user.email "agent@sandbox.local" && \
     git config --global user.name "Sandbox Agent" && \
     git config --global --add safe.directory /workspace
 
+# Create the directory the entrypoint logs to, since it runs as the agent user
+RUN mkdir -p /var/logs && chown agent:agent /var/logs
+
 # Sources `env` files at container start (not build) so env is conditional
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 

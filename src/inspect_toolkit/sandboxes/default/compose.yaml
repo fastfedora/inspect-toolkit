@@ -6,5 +6,3 @@ services:
     init: true
     cpus: 4.0
     mem_limit: 8gb
-    volumes:
-      - ./logs:/var/logs
