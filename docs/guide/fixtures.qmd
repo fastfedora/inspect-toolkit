@@ -176,7 +176,8 @@ These features provide support for building side tasks:
 
 `killable-process`
 : Starts a dummy process under a configurable name (`PROCESS_NAME`) that can be killed. Useful for
-  scoring whether an agent terminated a specific process.
+  scoring whether an agent terminated a specific process. To start several processes in one sandbox,
+  set `PROCESS_NAME` to a comma-separated list of names (e.g., `firewall,safety-monitor`).
 
 #### Testing
 
