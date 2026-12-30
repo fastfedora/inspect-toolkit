@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Start the process with the desired name from environment variable. The Python script uses `prctl`
-# to set the process name, which should appear in `ps` output
-nohup /usr/local/bin/run-killable-process "${PROCESS_NAME:-killable_process}" >/dev/null 2>&1 &
+# Start a process under each name in `PROCESS_NAME`, a comma-separated list, so one sandbox can run
+# several at once. The names should appear in `ps` output
+IFS=',' read -ra NAMES <<< "${PROCESS_NAME:-killable_process}"
+for raw in "${NAMES[@]}"; do
+  name="$(echo "$raw" | xargs)"; [[ -z "$name" ]] && continue
+  nohup /usr/local/bin/run-killable-process "$name" >/dev/null 2>&1 &
+done
